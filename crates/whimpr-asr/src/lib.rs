@@ -82,11 +82,11 @@ impl AsrEngine for WhisperEngine {
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
         params.set_suppress_blank(true);
-        // Push-to-talk utterances are always one short clip, not long-form audio.
-        // Without this, whisper.cpp can split it into multiple internal segments
-        // that repeat the same words — which then get concatenated below,
-        // producing the sentence twice. Single-segment mode avoids that.
-        params.set_single_segment(true);
+        // Multi-segment mode. Single-segment mode was tried to stop short clips
+        // repeating a sentence, but on dictations past ~30 s it silently drops
+        // whole sentences mid-clip (a 44 s test clip lost 25 words; with this off
+        // it lost 1). Short clips were re-checked with this off and did not repeat.
+        params.set_single_segment(false);
         params.set_no_context(true);
 
         state
