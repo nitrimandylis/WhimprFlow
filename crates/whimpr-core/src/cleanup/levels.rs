@@ -58,4 +58,16 @@ impl CleanupLevel {
             CleanupLevel::High => 0.85,
         }
     }
+
+    /// Most consecutive non-filler spoken words the gate lets cleanup drop in one
+    /// run. `None` skips the check: High is allowed to rewrite, so it legitimately
+    /// drops long runs. Medium gets more room than Light for tightening wording.
+    pub fn max_dropped_run(self) -> Option<usize> {
+        match self {
+            CleanupLevel::None => None,
+            CleanupLevel::Light => Some(4),
+            CleanupLevel::Medium => Some(6),
+            CleanupLevel::High => None,
+        }
+    }
 }
