@@ -42,6 +42,7 @@ export interface Settings {
   language: string;
   push_to_talk_key: PushToTalkKey;
   launch_at_login: boolean;
+  check_updates: boolean;
   show_in_dock: boolean;
   // Input device name; "" means the system default.
   microphone: string;
@@ -209,6 +210,7 @@ export const DEFAULT_SETTINGS: Settings = {
   language: "en",
   push_to_talk_key: "fn",
   launch_at_login: false,
+  check_updates: true,
   show_in_dock: true,
   microphone: "",
   style_instructions: "",
@@ -520,3 +522,7 @@ export async function listenEvent<T>(event: string, cb: (payload: T) => void): P
   }
 }
 
+/** True when a new version was found. The app then downloads it by itself. */
+export async function checkForUpdates(): Promise<boolean> {
+  return invoke<boolean>("check_for_updates");
+}

@@ -1,5 +1,12 @@
 name: Release
 
+# 1. Bump the version in Cargo.toml and src-tauri/tauri.conf.json, push.
+# 2. gh release create vX.Y.Z --draft --title "WhimprFlow vX.Y.Z" --notes "..."
+# 3. Run this workflow with that tag. It publishes the draft once every file is
+#    up, so installed apps never see a half-finished release.
+#
+# The signing secrets come from scripts/setup-release-keys.sh.
+
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +19,20 @@ permissions:
   contents: write
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag must match the app version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          [ "$TAG" = "v$version" ] || { echo "Tag $TAG but the app is $version"; exit 1; }
+
   build-macos:
+    needs: check
     runs-on: macos-14
     timeout-minutes: 45
     steps:
@@ -57,21 +77,31 @@ jobs:
           cp target/aarch64-apple-darwin/release/whimpr-llm-worker \
              src-tauri/binaries/whimpr-llm-worker-aarch64-apple-darwin
 
+      - name: Import signing certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: scripts/import-certificate.sh "$RUNNER_TEMP/release.keychain-db"
+
       - name: Build app + DMG
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           cd src-tauri
-          cargo tauri build --target aarch64-apple-darwin --bundles dmg \
-            --config '{"build":{"beforeBuildCommand":""}}'
+          cargo tauri build --target aarch64-apple-darwin --bundles app,dmg \
+            --config tauri.release.json
 
-      - name: Upload DMG to release
+      - name: Upload to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
         run: |
-          dmg=$(find target -name "*.dmg" -type f | head -1)
-          if [ -z "$dmg" ]; then echo "No DMG found"; exit 1; fi
-          gh release upload "${{ inputs.tag }}" "$dmg" --clobber
+          cd target/aarch64-apple-darwin/release/bundle
+          gh release upload "$TAG" dmg/*.dmg macos/*.app.tar.gz macos/*.app.tar.gz.sig --clobber
 
   build-windows:
+    needs: check
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -117,10 +147,13 @@ jobs:
             src-tauri/binaries/whimpr-llm-worker-x86_64-pc-windows-msvc.exe
 
       - name: Build app + installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           cd src-tauri
           cargo tauri build --target x86_64-pc-windows-msvc --bundles nsis `
-            --config '{"build":{"beforeBuildCommand":""}}'
+            --config tauri.release.json
 
       - name: Upload installer to release
         env:
@@ -128,4 +161,29 @@ jobs:
         run: |
           $exe = Get-ChildItem -Recurse -Filter "*.exe" target\*\release\bundle\nsis | Select-Object -First 1
           if (!$exe) { Write-Error "No NSIS installer found"; exit 1 }
-          gh release upload "${{ inputs.tag }}" $exe.FullName --clobber
+          gh release upload "${{ inputs.tag }}" $exe.FullName "$($exe.FullName).sig" --clobber
+
+  publish:
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write latest.json and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release download "$TAG" --pattern "*.sig"
+          mac=$(ls *.app.tar.gz.sig)
+          win=$(ls *-setup.exe.sig)
+          base="https://github.com/$GH_REPO/releases/download/$TAG"
+          jq -n \
+            --arg version "${TAG#v}" \
+            --arg mac_url "$base/${mac%.sig}" --rawfile mac_sig "$mac" \
+            --arg win_url "$base/${win%.sig}" --rawfile win_sig "$win" \
+            '{version: $version, platforms: {
+               "darwin-aarch64": {url: $mac_url, signature: $mac_sig},
+               "windows-x86_64": {url: $win_url, signature: $win_sig}}}' > latest.json
+          cat latest.json
+          gh release upload "$TAG" latest.json --clobber
+          gh release edit "$TAG" --draft=false --latest

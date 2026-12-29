@@ -227,6 +227,9 @@ pub struct Settings {
     /// Unrelated to `language`, which is the Whisper dictation language.
     #[serde(default = "default_ui_language")]
     pub ui_language: String,
+    /// Look for a new release on GitHub each time the app starts.
+    #[serde(default = "default_true")]
+    pub check_updates: bool,
 }
 
 /// The out-of-the-box hands-free hotkey. Chosen to match what the cofounder
@@ -282,6 +285,7 @@ impl Default for Settings {
             appearance: Appearance::default(),
             whisper_model: String::new(),
             ui_language: default_ui_language(),
+            check_updates: true,
         }
     }
 }

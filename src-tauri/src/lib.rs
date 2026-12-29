@@ -11,6 +11,7 @@ mod hotkey;
 mod local_llm;
 mod paste;
 mod permissions;
+mod update;
 #[cfg(target_os = "windows")]
 mod win;
 
@@ -1298,7 +1299,9 @@ pub fn run() {
                 }
             })
             .build(),
-    );
+    )
+    .plugin(tauri_plugin_updater::Builder::new().build())
+    .plugin(tauri_plugin_dialog::init());
     // Relaunching the app (double-clicking the exe/installer shortcut again) must
     // not spawn a second process — it should just surface the running one. Without
     // this, every relaunch left a new instance in the taskbar. macOS's Dock already
@@ -1343,7 +1346,8 @@ pub fn run() {
             request_input_monitoring,
             set_api_key,
             export_history,
-            get_build_info
+            get_build_info,
+            update::check_for_updates
         ])
         .setup(|app| {
             // Regular app: shows in the Dock with a normal, focusable main window.
@@ -1410,15 +1414,18 @@ pub fn run() {
             }
 
             let open = MenuItem::with_id(app, "open", "Open WhimprFlow", true, None::<&str>)?;
+            let updates =
+                MenuItem::with_id(app, "updates", "Check for Updates…", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Quit WhimprFlow", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &sep, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &updates, &sep, &quit])?;
 
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_hub(app),
+                    "updates" => update::start(app.clone(), true),
                     "demo_rec" => {
                         emit_flowbar_state(app, "recording");
                     }
@@ -1449,6 +1456,10 @@ pub fn run() {
                 }
             }
             tray.build(app)?;
+
+            if hotkey::current_settings().check_updates {
+                update::start(app.handle().clone(), false);
+            }
 
             Ok(())
         })

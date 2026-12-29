@@ -52,7 +52,7 @@ nick@whimprflow:~$ fn (hold) → "schedule the meeting for thursday at three"
 
 ### macOS
 
-Grab the DMG from the [latest release](https://github.com/nitrimandylis/WhimprFlow/releases/latest). The app isn't notarized (no paid Apple Developer account behind this fork), so macOS still flags it as coming from an unidentified developer. As of this fix the build is ad-hoc signed, so Gatekeeper shows the normal "cannot verify" prompt instead of a bogus "app is damaged" error:
+Grab the DMG from the [latest release](https://github.com/nitrimandylis/WhimprFlow/releases/latest). The app isn't notarized (no paid Apple Developer account behind this fork), so macOS still flags it as coming from an unidentified developer. The build is signed with its own certificate, not an Apple one, so Gatekeeper shows the normal "cannot verify" prompt instead of a bogus "app is damaged" error:
 
 1. Open the DMG and drag WhimprFlow into Applications.
 2. Double-click WhimprFlow.app. macOS will refuse to open it and show a dialog — that's expected.
@@ -70,7 +70,7 @@ cd WhimprFlow && cd ui && pnpm install && cd ..
 ./dev.sh
 ```
 
-First launch walks you through Accessibility and Microphone permissions, then lets you pick and download a Whisper model from inside the app. The `ggml-large-v3-turbo` (1.6 GB) is the sweet spot for Apple Silicon. You can also drop a `.bin` into `~/Library/Application Support/WhimprFlow/models/` manually. See [docs/MODELS.md](docs/MODELS.md) for download links.
+First launch walks you through Accessibility and Microphone permissions, then lets you pick and download a Whisper model from inside the app. The `ggml-large-v3-turbo` (1.6 GB) is the sweet spot for Apple Silicon. After that the app updates itself: it checks for a new release on launch and asks before restarting (Settings → App turns this off). You can also drop a `.bin` into `~/Library/Application Support/WhimprFlow/models/` manually. See [docs/MODELS.md](docs/MODELS.md) for download links.
 
 Grant both permissions, hold Fn, talk.
 

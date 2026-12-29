@@ -42,6 +42,17 @@ configured key.
 
 **Show/hide, offset, and manual placement** are exposed in Settings → Flow Bar.
 
+## Updates
+
+**The app updates itself.** It looks for a new GitHub release on launch (can be
+turned off), downloads it, and asks before restarting. "Check for Updates…" is in
+the menu bar menu and in Settings. Downloads are checked against a signing key.
+
+**Permissions survive updates.** Releases used to have no fixed signature, so
+macOS treated each one as a new app and dropped Accessibility and Microphone.
+They are now signed with one self-made certificate. It is not an Apple one, so
+the first install still needs "Open Anyway".
+
 ## Dictation
 
 **Cohere Transcribe 2.0** as a second on-device speech model (macOS only), in the

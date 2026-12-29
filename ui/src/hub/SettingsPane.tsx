@@ -6,6 +6,7 @@ import {
   listMicrophones,
   listModels,
   downloadModel,
+  checkForUpdates,
   onModelProgress,
   onModelDone,
   openModelsFolder,
@@ -199,6 +200,29 @@ function PermRow({ ok, label, detail, onClick }: { ok: boolean; label: string; d
   return (
     <Row label={label} hint={detail}>
       {ok ? <Status ok>{t("common.granted")}</Status> : <Button onClick={onClick}>{t("common.grant")}</Button>}
+    </Row>
+  );
+}
+
+function UpdateRow() {
+  const t = useT();
+  const [status, setStatus] = useState<"" | "checking" | "none" | "found" | "failed">("");
+
+  async function check() {
+    setStatus("checking");
+    try {
+      const found = await checkForUpdates();
+      setStatus(found ? "found" : "none");
+    } catch {
+      setStatus("failed");
+    }
+  }
+
+  return (
+    <Row label={t("settings.row.updates.label")} hint={status ? t(`settings.row.updates.${status}`) : undefined}>
+      <Button disabled={status === "checking"} onClick={() => void check()}>
+        {t("settings.row.updates.button")}
+      </Button>
     </Row>
   );
 }
@@ -450,6 +474,10 @@ export function SettingsPane({
             <Row label={t("settings.row.launchAtLogin.label")}>
               <Switch label={t("settings.row.launchAtLogin.label")} checked={settings.launch_at_login} onChange={(v) => set("launch_at_login", v)} />
             </Row>
+            <Row label={t("settings.row.checkUpdates.label")}>
+              <Switch label={t("settings.row.checkUpdates.label")} checked={settings.check_updates} onChange={(v) => set("check_updates", v)} />
+            </Row>
+            <UpdateRow />
             <Row label={t("settings.row.showInDock.label")} hint={t("settings.row.showInDock.hint")}>
               <Switch label={t("settings.row.showInDock.label")} checked={settings.show_in_dock} onChange={(v) => set("show_in_dock", v)} />
             </Row>
