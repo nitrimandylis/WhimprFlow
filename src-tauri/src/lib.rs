@@ -643,7 +643,8 @@ fn build_hub(app: &tauri::App) -> tauri::Result<WebviewWindow> {
         .title("WhimprFlow")
         .inner_size(920.0, 640.0)
         .min_inner_size(720.0, 480.0)
-        .visible(true);
+        // Shown by `run` once it is fully set up, see `keep_out_of_tiling`.
+        .visible(false);
     // Native sidebar look: traffic lights inset into a translucent sidebar. The
     // window is transparent so the vibrancy shows through; the content pane
     // paints its own opaque background in CSS.
@@ -659,9 +660,27 @@ fn build_hub(app: &tauri::App) -> tauri::Result<WebviewWindow> {
         if let Err(e) = apply_vibrancy(&hub, NSVisualEffectMaterial::Sidebar, None, None) {
             eprintln!("[whimpr] sidebar vibrancy unavailable: {e}");
         }
+        keep_out_of_tiling(&hub);
     }
     apply_appearance(&hub, hotkey::current_settings().appearance);
     Ok(hub)
+}
+
+/// Describe the Hub to macOS as a dialog. Tiling window managers such as yabai
+/// leave dialogs floating. It has to happen before the window is first shown,
+/// because that is when they decide.
+#[cfg(target_os = "macos")]
+fn keep_out_of_tiling(hub: &WebviewWindow) {
+    use objc2_app_kit::NSWindow;
+    use objc2_foundation::NSString;
+    let Ok(pointer) = hub.ns_window() else { return };
+    // SAFETY: Tauri returns the live NSWindow of `hub`, and this runs on the main
+    // thread during setup.
+    unsafe {
+        let window = &*(pointer as *const NSWindow);
+        let subrole = NSString::from_str("AXDialog");
+        let _: () = objc2::msg_send![window, setAccessibilitySubrole: &*subrole];
+    }
 }
 
 /// Pin the Hub window's appearance, or hand it back to the system. Vibrancy

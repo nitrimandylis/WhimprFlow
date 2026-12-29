@@ -8,6 +8,7 @@ Fork of Blueturboguy07/WhimprFlow, aimed at daily use rather than a demo.
 
 - Tauri v2 shell, Rust pipeline (audio, whisper.cpp or llama-server for speech, cleanup worker, paste), React UI.
 - Two windows. The Hub is a native-looking utility: translucent sidebar, system font and accent, native controls. The pill is a dark always-on-top overlay that shows idle, recording, cleaning up, done.
+- The Hub tells macOS it is a dialog, so tiling window managers leave it floating.
 - Hub pages: History, Insights, Dictionary, Style, Settings, Help. Onboarding gate for permissions and the speech model.
 - Pill hover shows quick controls: microphone, language, cleanup engine, and a gear that opens Settings. Clicking the idle pill starts hands-free dictation.
 - Updates itself from GitHub releases: checks on launch, asks before restarting. Steps to release are at the top of `.github/workflows/release.yml`.
