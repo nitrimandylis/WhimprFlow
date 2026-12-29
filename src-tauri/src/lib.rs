@@ -819,6 +819,38 @@ const WHISPER_MODELS: &[(&str, &str, u64)] = &[
     ("ggml-large-v3.bin",         "Large V3",               3090),
 ];
 
+/// One file of the Cohere Transcribe download, pinned to an exact version.
+#[cfg(target_os = "macos")]
+struct Download {
+    file: &'static str,
+    url: &'static str,
+    bytes: u64,
+    sha256: &'static str,
+}
+
+/// The llama.cpp build comes first and is unpacked, the other two are the model.
+#[cfg(target_os = "macos")]
+const COHERE_DOWNLOADS: &[Download] = &[
+    Download {
+        file: "llama-b13368-bin-macos-arm64.tar.gz",
+        url: "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-macos-arm64.tar.gz",
+        bytes: 17_629_551,
+        sha256: "615d610946ca893197d29d6fe4fced29db4a65aafc06c6883617902cdf8b066c",
+    },
+    Download {
+        file: whimpr_cleanup::cohere::MODEL_FILE,
+        url: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF/resolve/main/cohere-transcribe-2.0-Q8_0.gguf",
+        bytes: 160_930_880,
+        sha256: "5f116bff673ecc27741874ee67d1a21e81afac19ea6bdf0444a49d91dbf1077b",
+    },
+    Download {
+        file: whimpr_cleanup::cohere::ENCODER_FILE,
+        url: "https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF/resolve/main/mmproj-cohere-transcribe-2.0-Q8_0.gguf",
+        bytes: 2_105_130_240,
+        sha256: "0e454afa0be67a1bd0b9bd9ee04ddd3edaec613a0ba709d0ef9b067000b94a7a",
+    },
+];
+
 #[derive(Clone, Serialize)]
 struct ModelInfo {
     name: String,
@@ -840,6 +872,13 @@ fn list_models() -> Vec<ModelInfo> {
             installed: dir.join(name).exists(),
         })
         .collect();
+    #[cfg(target_os = "macos")]
+    models.push(ModelInfo {
+        name: whimpr_cleanup::cohere::MODEL_FILE.to_string(),
+        label: "Cohere Transcribe 2.0".to_string(),
+        size_mb: COHERE_DOWNLOADS.iter().map(|d| d.bytes).sum::<u64>() / 1_000_000,
+        installed: hotkey::model_installed(whimpr_cleanup::cohere::MODEL_FILE),
+    });
     // Also include any user-downloaded .bin files not in the known list.
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.flatten() {
@@ -911,6 +950,10 @@ fn download_model_blocking(app: &tauri::AppHandle, model_name: Option<&str>) -> 
             "ggml-base.bin"
         }
     });
+    #[cfg(target_os = "macos")]
+    if name == whimpr_cleanup::cohere::MODEL_FILE {
+        return download_cohere(app, &dir);
+    }
     let dest = dir.join(name);
     if dest.exists() {
         let _ = app.emit("whimpr://model/progress", serde_json::json!({ "percent": 100 }));
@@ -927,6 +970,69 @@ fn download_model_blocking(app: &tauri::AppHandle, model_name: Option<&str>) -> 
     Ok(())
 }
 
+/// Download the files Cohere Transcribe needs, skipping any already there. Each
+/// one is checked against its known hash before it is put in place.
+#[cfg(target_os = "macos")]
+fn download_cohere(app: &tauri::AppHandle, dir: &std::path::Path) -> anyhow::Result<()> {
+    for item in COHERE_DOWNLOADS {
+        let is_archive = item.file.ends_with(".tar.gz");
+        let dest = if is_archive {
+            dir.join(whimpr_cleanup::cohere::LLAMA_DIR)
+        } else {
+            dir.join(item.file)
+        };
+        if dest.exists() {
+            continue;
+        }
+
+        let tmp = dir.join(format!("{}.partial", item.file));
+        let result = download_with_progress(item.url, &tmp, app)
+            .and_then(|_| check_sha256(&tmp, item.sha256))
+            .and_then(|_| {
+                if is_archive {
+                    unpack_llama(&tmp, dir)
+                } else {
+                    Ok(std::fs::rename(&tmp, &dest)?)
+                }
+            });
+        // Gone already if it was renamed into place.
+        let _ = std::fs::remove_file(&tmp);
+        result?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn check_sha256(file: &std::path::Path, expected: &str) -> anyhow::Result<()> {
+    let output = std::process::Command::new("/usr/bin/shasum")
+        .args(["-a", "256"])
+        .arg(file)
+        .output()?;
+    let printed = String::from_utf8_lossy(&output.stdout);
+    let actual = printed.split_whitespace().next().unwrap_or("");
+    anyhow::ensure!(actual == expected, "checksum mismatch for {}", file.display());
+    Ok(())
+}
+
+/// Unpack into a temporary folder and then move it, so an interrupted unpack
+/// never looks like a finished install.
+#[cfg(target_os = "macos")]
+fn unpack_llama(archive: &std::path::Path, dir: &std::path::Path) -> anyhow::Result<()> {
+    let name = whimpr_cleanup::cohere::LLAMA_DIR;
+    let staging = dir.join("llama.partial");
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging)?;
+    let status = std::process::Command::new("/usr/bin/tar")
+        .arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(&staging)
+        .status()?;
+    anyhow::ensure!(status.success(), "could not unpack {}", archive.display());
+    std::fs::rename(staging.join(name), dir.join(name))?;
+    let _ = std::fs::remove_dir_all(&staging);
+    Ok(())
+}
 
 fn download_with_progress(
     url: &str,
@@ -1348,4 +1454,29 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running WhimprFlow");
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod cohere_download_tests {
+    use super::*;
+
+    #[test]
+    fn archive_is_checked_and_unpacked() {
+        let name = whimpr_cleanup::cohere::LLAMA_DIR;
+        let dir = std::env::temp_dir().join(format!("whimpr-unpack-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src").join(name)).unwrap();
+        std::fs::write(dir.join("src").join(name).join("llama-server"), "x").unwrap();
+        let archive = dir.join("a.tar.gz");
+        let made = std::process::Command::new("/usr/bin/tar")
+            .arg("-czf").arg(&archive).arg("-C").arg(dir.join("src")).arg(name)
+            .status()
+            .unwrap();
+        assert!(made.success());
+
+        assert!(check_sha256(&archive, "not the hash").is_err());
+        unpack_llama(&archive, &dir).unwrap();
+        assert!(dir.join(name).join("llama-server").exists());
+        assert!(!dir.join("llama.partial").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

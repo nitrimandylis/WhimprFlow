@@ -26,6 +26,7 @@ mod imp {
 
     use serde::Serialize;
     use tauri::{AppHandle, Emitter};
+    use whimpr_cleanup::cohere;
     use whimpr_core::state::{Action, BarState};
     use whimpr_core::{
         CleanupContext, CleanupMode, CleanupProvider, Input, PipelineEvent, StateMachine,
@@ -144,10 +145,14 @@ mod imp {
     /// and the onboarding download so the three can never disagree.
     pub const MODEL_NAMES: &[&str] = &[
         "ggml-large-v3-turbo.bin",
+        "ggml-large-v3.bin",
         "ggml-medium.en.bin",
         "ggml-small.en.bin",
         "ggml-base.bin",
         "ggml-base.en.bin",
+        // Last, so auto only picks it when it is the only model installed: it
+        // knows 14 languages, the Whisper models know about 100.
+        cohere::MODEL_FILE,
     ];
 
     /// The models directory: `~/Library/Application Support/WhimprFlow/models`.
@@ -161,17 +166,35 @@ mod imp {
         let dir = models_dir();
         let selected = current_settings().whisper_model;
         if !selected.is_empty() {
-            let p = dir.join(&selected);
-            if p.exists() {
-                return p;
+            if model_installed(&selected) {
+                return dir.join(&selected);
             }
             eprintln!("[whimpr] selected model {selected} not found, falling back to auto");
         }
         MODEL_NAMES
             .iter()
+            .find(|name| model_installed(name))
             .map(|name| dir.join(name))
-            .find(|p| p.exists())
             .unwrap_or_else(|| dir.join("ggml-base.en.bin"))
+    }
+
+    /// Whether a speech model is ready to use. Whisper models are one file,
+    /// Cohere Transcribe needs several.
+    pub fn model_installed(name: &str) -> bool {
+        if name == cohere::MODEL_FILE {
+            cohere::is_installed(&models_dir())
+        } else {
+            models_dir().join(name).exists()
+        }
+    }
+
+    /// Load the speech model at `path` with the engine that can run it.
+    fn load_local_engine(path: &std::path::Path) -> anyhow::Result<Arc<dyn whimpr_core::AsrEngine>> {
+        if path.ends_with(cohere::MODEL_FILE) {
+            Ok(Arc::new(cohere::CohereEngine::load(&models_dir())?))
+        } else {
+            Ok(Arc::new(whimpr_asr::WhisperEngine::load(path)?))
+        }
     }
 
     fn support_dir() -> PathBuf {
@@ -339,7 +362,8 @@ mod imp {
         rebuild_providers();
         let asr_changed = old.asr_mode != new.asr_mode
             || old.asr_base_url != new.asr_base_url
-            || old.asr_model != new.asr_model;
+            || old.asr_model != new.asr_model
+            || old.whisper_model != new.whisper_model;
         if asr_changed {
             rebuild_asr(&new);
         }
@@ -515,14 +539,13 @@ mod imp {
                         ASR_MODEL_MISSING.store(true, Ordering::SeqCst);
                         return;
                     }
-                    match whimpr_asr::WhisperEngine::load(&path) {
+                    match load_local_engine(&path) {
                         Ok(engine) => {
                             if ASR_LOAD_GEN.load(Ordering::SeqCst) != gen {
                                 eprintln!("[whimpr] ASR load superseded, discarding");
                                 return;
                             }
                             engine.set_language(&language);
-                            let engine: Arc<dyn whimpr_core::AsrEngine> = Arc::new(engine);
                             if let Some(slot) = ASR.get() {
                                 *slot.lock().unwrap() = Some(engine);
                             }
@@ -1136,7 +1159,7 @@ mod imp {
 #[cfg(target_os = "macos")]
 pub use imp::{
     current_settings, dictionary_add, dictionary_entries, dictionary_learn,
-    dictionary_remove, history, install, last_bar, mark_tap_stale, model_path, models_dir,
+    dictionary_remove, history, install, last_bar, mark_tap_stale, model_installed, model_path, models_dir,
     read_anthropic_key, read_openai_key, rebuild_asr, rebuild_providers, stats_summary,
     tap_live, trigger_hands_free, ui_cancel, ui_start, ui_stop, update_settings,
 };

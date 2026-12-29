@@ -104,7 +104,7 @@ Grant the permission, hold Right Ctrl, talk.
 | push-to-talk | configurable: Fn (Globe), Right ⌘, Right ⌥, Right ⌃ | Right Control (pinned — the hook only implements this one) |
 | hotkey modifier | `⌘` (Command) | `Win` key |
 | permissions | Accessibility + Microphone | Microphone (privacy setting) |
-| on-device ASR | whisper.cpp on Metal (Apple Silicon) | whisper.cpp CUDA (NVIDIA) or CPU |
+| on-device ASR | whisper.cpp on Metal, or Cohere Transcribe 2.0 on llama.cpp (Apple Silicon) | whisper.cpp CUDA (NVIDIA) or CPU |
 | settings, dictionary, stats, history | `~/Library/Application Support/WhimprFlow/` | `%APPDATA%\WhimprFlow\` |
 | API keys | macOS keychain | Windows Credential Manager |
 | suggested model | `ggml-large-v3-turbo` | `ggml-large-v3-turbo` (NVIDIA GPU), else `ggml-base` / `ggml-small` for CPU |
@@ -131,7 +131,7 @@ flowchart LR
 | whimpr-core | `crates/whimpr-core/` | state machine, cleanup prompts and gates, dictionary, stats |
 | whimpr-asr | `crates/whimpr-asr/` | whisper.cpp bindings, model loading |
 | whimpr-audio | `crates/whimpr-audio/` | mic capture, resampling to 16kHz mono |
-| whimpr-cleanup | `crates/whimpr-cleanup/` | openai and anthropic cloud providers |
+| whimpr-cleanup | `crates/whimpr-cleanup/` | openai and anthropic cloud providers, cohere transcribe engine |
 | whimpr-llm-worker | `crates/whimpr-llm-worker/` | sidecar process running llama.cpp |
 | tauri shell | `src-tauri/` | hotkey hook, paste injection, tray, permissions |
 | hub + pill | `ui/` | react settings hub and overlay pill (two separate webviews) |

@@ -44,6 +44,15 @@ configured key.
 
 ## Dictation
 
+**Cohere Transcribe 2.0** as a second on-device speech model (macOS only), in the
+same model list as Whisper. It runs in llama.cpp's `llama-server`, which the app
+starts on a private localhost port and stops when it quits. The server rejects
+audio over 35 s, so longer dictations are cut at the quietest moment between 15
+and 30 s. See `crates/whimpr-cleanup/src/cohere.rs`.
+
+**Changing the model in Settings takes effect at once.** It used to be ignored
+until the next launch.
+
 **Multi-language.** `whimpr-asr` hardcoded `set_language(Some("en"))`. The
 language is now a setting — 14 languages plus auto-detect — passed through to
 whisper.cpp. Requires a multilingual model; `ggml-large-v3-turbo` is one.

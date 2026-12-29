@@ -61,6 +61,30 @@ multilingual models, CoreML `.mlmodelc.zip` bundles, `tiny.en`) is **not**
 recognized by WhimprFlow today — renaming one of those to a name in the table
 above will not work; the file format has to match too, not just the name.
 
+### Cohere Transcribe 2.0 (macOS, Apple Silicon)
+
+A newer model that is faster than the large Whisper models and makes fewer
+mistakes, most clearly in Greek. Download it from inside the app: Settings →
+Models folder → Cohere Transcribe 2.0, then pick it under Model. It needs three
+files (2.3 GB in total), including a pinned build of llama.cpp that runs it, so
+downloading by hand is not recommended.
+
+Share of words wrong on 30 FLEURS sentences per language, on an M3 Pro. Cohere
+was run as this app runs it, Whisper with mlx-whisper:
+
+| Model | Greek | English | Time per 10 s clip (Greek) |
+|---|---|---|---|
+| Cohere Transcribe 2.0 | 3.3% | 3.7% | 0.5 s |
+| Whisper Large V3 | 8.5% | 3.8% | 2.1 s |
+| Whisper Large V3 Turbo | 11.6% | 4.8% | 0.9 s |
+
+Good to know:
+
+- 14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian,
+  Japanese, Korean, Polish, Portuguese, Spanish, Vietnamese. Use Whisper for others.
+- It leaves out filler words ("um", repeated words) by itself.
+- It uses about 2.5 GB of memory while WhimprFlow is open.
+
 ## 2. Local cleanup LLM (Qwen, GGUF) — optional
 
 Skip this section unless you specifically want cleanup to run fully
