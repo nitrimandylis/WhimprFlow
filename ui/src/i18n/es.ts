@@ -122,6 +122,8 @@ export const es: Record<string, string> = {
 
   "settings.row.microphone.hint": "Vuelve al dispositivo predeterminado del sistema si este se desconecta.",
 
+  "settings.row.keepMicReady.label": "Mantener el micrófono listo",
+  "settings.row.keepMicReady.hint": "Lo deja abierto un minuto después de cada dictado, para que el siguiente empiece al instante. Los auriculares Bluetooth siguen con sonido de llamada hasta que se cierra.",
   "settings.row.sounds.label": "Sonidos",
   "settings.row.sounds.hint": "Un clic al empezar a grabar y otro cuando el texto se inserta.",
 
@@ -140,6 +142,7 @@ export const es: Record<string, string> = {
   "settings.row.asrServer.hint": "Déjalo en blanco para usar OpenAI.",
 
   "settings.group.cleanup": "Limpieza",
+  "settings.row.cleanupEngine.hint.noModel": "No funciona: el modelo de limpieza no está instalado, así que el texto se escribe tal como se oyó. Consulta docs/MODELS.md.",
   "settings.row.cleanupEngine.selectLabel": "Motor de limpieza",
   "settings.row.cleanupEngine.hint": "Quita muletillas, aplica autocorrecciones y agrega puntuación.",
   "settings.row.strength.label": "Intensidad",
@@ -265,7 +268,7 @@ export const es: Record<string, string> = {
   "dictionary.empty.body.noMatches": "Nada aquí coincide con “{query}”.",
   "dictionary.row.heardAs": "se oye como {mishears}",
   "dictionary.tag.learned": "aprendida",
-  "dictionary.note": "Estas palabras se corrigen en cada dictado antes de escribir el texto.",
+  "dictionary.note": "Las palabras que agregas se corrigen en cada dictado. Las aprendidas solo se corrigen con la limpieza activada.",
 
   // ── overlay/FlowBar.tsx ────────────────────────────────────────────────
   "overlay.cancel": "Cancelar (Esc)",
@@ -279,6 +282,7 @@ export const es: Record<string, string> = {
   "overlay.chip.cleanupTitle": "Limpieza",
   "overlay.openSettings": "Abrir ajustes",
   "overlay.dictate": "Dictar",
+  "overlay.status.starting": "Iniciando micrófono…",
   "overlay.status.cleaning": "Limpiando…",
   "overlay.status.error": "Algo falló",
   "overlay.status.cancelled": "Descartado",

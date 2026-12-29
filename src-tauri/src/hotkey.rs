@@ -71,7 +71,9 @@ mod imp {
         ) -> CFRunLoopSourceRef;
         fn CFRunLoopGetCurrent() -> CFRunLoopRef;
         fn CFRunLoopAddSource(rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFStringRef);
-        fn CFRunLoopRun();
+        fn CFRunLoopRunInMode(mode: CFStringRef, seconds: f64, return_after_one: bool) -> i32;
+        fn CFMachPortInvalidate(port: CFMachPortRef);
+        fn CFRelease(cf: *const c_void);
         static kCFRunLoopDefaultMode: CFStringRef;
     }
 
@@ -111,6 +113,13 @@ mod imp {
     /// (a sub-200ms tap) is stopped instead of leaking with the mic left open.
     static CAPTURE: OnceLock<Mutex<Option<(SessionId, whimpr_audio::CaptureHandle)>>> =
         OnceLock::new();
+    /// A microphone left open after an utterance, with when to close it.
+    static OPEN_MIC: Mutex<Option<(Instant, whimpr_audio::CaptureHandle)>> = Mutex::new(None);
+    /// How long the "Keep the microphone ready" setting keeps it open.
+    const KEEP_MIC_READY: Duration = Duration::from_secs(60);
+    /// Always kept open this long after a tap: a double tap starts hands-free,
+    /// and must not wait for the microphone twice.
+    const KEEP_MIC_AFTER_TAP: Duration = Duration::from_secs(1);
     static ASR: OnceLock<Mutex<Option<Arc<dyn whimpr_core::AsrEngine>>>> = OnceLock::new();
     /// Bumped on every local-ASR (re)load so a slow, superseded load cannot
     /// overwrite the engine a later settings change installed.
@@ -195,6 +204,30 @@ mod imp {
         } else {
             Ok(Arc::new(whimpr_asr::WhisperEngine::load(path)?))
         }
+    }
+
+    /// Load `path`, or if that fails (a damaged download, say) the best other
+    /// installed model, so dictation still works.
+    fn load_engine_or_fallback(path: &std::path::Path) -> anyhow::Result<Arc<dyn whimpr_core::AsrEngine>> {
+        let first_error = match load_local_engine(path) {
+            Ok(engine) => return Ok(engine),
+            Err(e) => e,
+        };
+        eprintln!("[whimpr] {} failed to load: {first_error}", path.display());
+        for name in MODEL_NAMES {
+            let other = models_dir().join(name);
+            if other == path || !model_installed(name) {
+                continue;
+            }
+            match load_local_engine(&other) {
+                Ok(engine) => {
+                    eprintln!("[whimpr] using {name} instead");
+                    return Ok(engine);
+                }
+                Err(e) => eprintln!("[whimpr] {name} failed to load too: {e}"),
+            }
+        }
+        Err(first_error)
     }
 
     fn support_dir() -> PathBuf {
@@ -539,7 +572,7 @@ mod imp {
                         ASR_MODEL_MISSING.store(true, Ordering::SeqCst);
                         return;
                     }
-                    match load_local_engine(&path) {
+                    match load_engine_or_fallback(&path) {
                         Ok(engine) => {
                             if ASR_LOAD_GEN.load(Ordering::SeqCst) != gen {
                                 eprintln!("[whimpr] ASR load superseded, discarding");
@@ -611,6 +644,14 @@ mod imp {
         sync_local_worker(current_settings().cleanup_mode);
     }
 
+    /// Swap the user's known mishears for the right spelling, without an LLM.
+    fn fix_mishears(text: &str) -> String {
+        match DICTIONARY.get() {
+            Some(d) => d.lock().unwrap().replace_mishears(text),
+            None => text.to_string(),
+        }
+    }
+
     /// Clean a raw transcript per the current settings (mode + level), feeding in the
     /// dictionary vocabulary relevant to this utterance. Falls back to raw whenever
     /// cleanup is off, the provider is unavailable, it errors, or the gates reject it.
@@ -618,7 +659,7 @@ mod imp {
         let settings = current_settings();
         let level = settings.cleanup_level;
         if matches!(settings.cleanup_mode, CleanupMode::Raw) || level.bypasses_llm() {
-            return raw.to_string();
+            return fix_mishears(raw);
         }
         // Turn explicit spoken layout cues ("new line", "new paragraph") into break
         // markers up front — the model passes an opaque marker through reliably but
@@ -627,7 +668,7 @@ mod imp {
         // never paste a "[[NL]]" token or lose an explicit break.
         let raw_norm = whimpr_core::cleanup::pre_normalize_layout(raw);
         let raw = raw_norm.as_str();
-        let raw_out = whimpr_core::cleanup::post_process(&raw_norm);
+        let raw_out = fix_mishears(&whimpr_core::cleanup::post_process(&raw_norm));
         let vocab = DICTIONARY
             .get()
             .map(|d| d.lock().unwrap().prefilter(raw, 15))
@@ -721,11 +762,84 @@ mod imp {
                     return Some(handle);
                 }
                 eprintln!("[whimpr] dropping capture from stale session {owner:?}");
-                let _ = handle.stop();
+                drop(handle);
             }
             if i + 1 < tries {
                 std::thread::sleep(Duration::from_millis(20));
             }
+        }
+        None
+    }
+
+    /// Leave `handle`'s microphone open for `keep`, for the next dictation.
+    fn keep_mic_open(handle: whimpr_audio::CaptureHandle, keep: Duration) {
+        *OPEN_MIC.lock().unwrap() = Some((Instant::now() + keep, handle));
+    }
+
+    /// Close the kept microphone once its time is up. Called by the tick thread.
+    fn close_expired_mic() {
+        let mut slot = OPEN_MIC.lock().unwrap();
+        if slot.as_ref().is_some_and(|(until, _)| Instant::now() >= *until) {
+            *slot = None;
+        }
+    }
+
+    /// Reuse the kept microphone if it is still the right one, else open it.
+    fn open_mic(app: &AppHandle) -> anyhow::Result<whimpr_audio::CaptureHandle> {
+        let device = current_settings().microphone;
+        let kept = OPEN_MIC.lock().unwrap().take();
+        if let Some((_, handle)) = kept {
+            if handle.can_reuse(&device) {
+                handle.resume();
+                return Ok(handle);
+            }
+        }
+        let app = app.clone();
+        // The start sound means "speak now", so it waits for real audio.
+        let on_live = || {
+            if is_recording() {
+                play_cue(Cue::Start);
+            }
+        };
+        whimpr_audio::start_on_device(&device, on_live, move |bars| {
+            let _ = app.emit_to(
+                OVERLAY_LABEL,
+                "whimpr://audio/waveform",
+                WavePayload { bars: bars.to_vec() },
+            );
+        })
+    }
+
+    fn is_recording() -> bool {
+        MACHINE.get().is_some_and(|m| {
+            matches!(m.lock().unwrap().state(), whimpr_core::DictationState::Recording { .. })
+        })
+    }
+
+    /// Whether `session` is still recording or being transcribed.
+    fn session_is_live(session: SessionId) -> bool {
+        MACHINE.get().is_some_and(|m| {
+            matches!(
+                m.lock().unwrap().state(),
+                whimpr_core::DictationState::Recording { session: s, .. }
+                | whimpr_core::DictationState::Finalizing { session: s }
+                if s == session
+            )
+        })
+    }
+
+    /// The speech engine. Right after launch it can still be loading, so wait
+    /// for it rather than throw the dictation away. None if there is no model.
+    fn wait_for_asr(session: SessionId) -> Option<Arc<dyn whimpr_core::AsrEngine>> {
+        for _ in 0..300 {
+            let asr = ASR.get().and_then(|m| m.lock().unwrap().clone());
+            if asr.is_some() {
+                return asr;
+            }
+            if ASR_MODEL_MISSING.load(Ordering::SeqCst) || !session_is_live(session) {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
         None
     }
@@ -778,6 +892,127 @@ mod imp {
         }
     }
 
+    /// Stop the mic, transcribe the buffered audio, paste the text, and advance
+    /// the machine.
+    fn finalize_dictation(app: &AppHandle, session: SessionId) {
+        // Report back into the machine. Committed shows the done tick;
+        // Failed goes straight to idle so an error state already on the
+        // pill stays visible. A session the user cancelled meanwhile is
+        // ignored by the machine either way.
+        let finish = |ok: bool| {
+            let at_ms = now_ms();
+            let ev = if ok {
+                PipelineEvent::Committed { session, at_ms }
+            } else {
+                PipelineEvent::Failed { session, at_ms }
+            };
+            handle_input(Input::Pipeline(ev));
+        };
+        let handle = take_capture(session, true);
+        let Some(handle) = handle else {
+            eprintln!("[whimpr] no audio captured");
+            crate::diag::report(app, whimpr_core::InjectionFailure::NoAudioCaptured);
+            finish(false);
+            return;
+        };
+        let res = handle.take();
+        if current_settings().keep_mic_ready {
+            keep_mic_open(handle, KEEP_MIC_READY);
+        } else {
+            drop(handle);
+        }
+        let peak = res.samples.iter().fold(0f32, |m, &s| m.max(s.abs()));
+        eprintln!(
+            "[whimpr] captured {} samples @ {} Hz (~{:.2}s), peak {:.4}",
+            res.samples.len(),
+            res.sample_rate,
+            res.duration_secs(),
+            peak
+        );
+        // Below ~600ms is very likely an accidental brief tap (the SPEC's
+        // own single-tap-no-op gate), so don't alarm the user over it —
+        // only surface a loud diagnostic for holds long enough to be a
+        // real, intentional dictation attempt.
+        let was_real_attempt = res.duration_secs() >= 0.6;
+        if peak < 0.005 {
+            eprintln!(
+                "[whimpr] ⚠ audio is silent — the mic isn't being captured. Grant \
+                 Microphone access to your terminal (System Settings → Privacy & \
+                 Security → Microphone), then fully quit + reopen it and rerun."
+            );
+            if was_real_attempt {
+                crate::diag::report(
+                    app,
+                    whimpr_core::InjectionFailure::NoAudioCaptured,
+                );
+            }
+            finish(false);
+            return;
+        }
+        let Some(asr) = wait_for_asr(session) else {
+            eprintln!("[whimpr] ASR not ready (model still loading or missing)");
+            if was_real_attempt && ASR_MODEL_MISSING.load(Ordering::SeqCst) {
+                crate::diag::report(app, whimpr_core::InjectionFailure::AsrUnavailable);
+            }
+            finish(false);
+            return;
+        };
+        let pcm = whimpr_audio::resample_to_16k(&res.samples, res.sample_rate);
+        match asr.transcribe(&pcm) {
+            Ok(t) => {
+                let raw = whimpr_core::cleanup::strip_sound_tags(&t.text);
+                eprintln!("[whimpr] TRANSCRIPT: \"{}\"", raw);
+                // Clean the transcript (cloud LLM if configured), then paste.
+                let text = clean_transcript(&raw);
+                if text != raw {
+                    eprintln!("[whimpr] CLEANED:   \"{}\"", text);
+                }
+
+                // The user may have hit ✕ while ASR/cleanup ran. Pasting
+                // now would drop the text into whatever they focused since.
+                if !session_still_finalizing(session) {
+                    eprintln!("[whimpr] session cancelled during transcription — not pasting");
+                    return;
+                }
+                if !text.is_empty() {
+                    if let Err(e) = crate::paste::paste_text(&text) {
+                        eprintln!("[whimpr] paste failed: {e}");
+                        let failure = if !crate::paste::is_trusted() {
+                            whimpr_core::InjectionFailure::AccessibilityNotGranted
+                        } else {
+                            whimpr_core::InjectionFailure::ClipboardUnavailable
+                        };
+                        crate::diag::report(app, failure);
+                        // Don't play success chime or log to history on a
+                        // failed paste: the text never reached the cursor.
+                        finish(false);
+                        return;
+                    }
+                    crate::diag::clear_last_error();
+                    play_cue(Cue::Done);
+                    record_dictation(&text, res.duration_secs());
+                    crate::autolearn::watch_correction(&text);
+                } else if was_real_attempt {
+                    crate::diag::report(app, whimpr_core::InjectionFailure::EmptyTranscript);
+                }
+                let ok = !text.is_empty();
+                let _ = app.emit_to(
+                    OVERLAY_LABEL,
+                    "whimpr://transcript",
+                    TranscriptPayload { text },
+                );
+                finish(ok);
+            }
+            Err(e) => {
+                eprintln!("[whimpr] ASR error: {e}");
+                if was_real_attempt {
+                    crate::diag::report(app, whimpr_core::InjectionFailure::AsrUnavailable);
+                }
+                finish(false);
+            }
+        }
+    }
+
     fn apply_action(app: &AppHandle, action: Action) {
         match action {
             Action::ShowBar(bar) => {
@@ -797,169 +1032,48 @@ mod imp {
             // Start the microphone; stream real RMS bars to the pill waveform.
             // Runs off the tap thread so the mic-permission prompt can't stall keys.
             Action::StartCapture { session, .. } => {
-                let app_thread = app.clone();
-                std::thread::spawn(move || {
-                    let app_cb = app_thread.clone();
-                    let device = current_settings().microphone;
-                    match whimpr_audio::start_on_device(Some(device), move |bars| {
-                        let _ = app_cb.emit_to(
-                            OVERLAY_LABEL,
-                            "whimpr://audio/waveform",
-                            WavePayload { bars: bars.to_vec() },
-                        );
-                    }) {
-                        Ok(handle) => {
-                            // Starting the stream takes long enough that a quick tap
-                            // can have discarded this session already. Only keep the
-                            // handle if the session is still live; otherwise dropping
-                            // it here stops the stream, so the mic never stays open.
-                            let live = MACHINE.get().is_some_and(|m| {
-                                matches!(
-                                    m.lock().unwrap().state(),
-                                    whimpr_core::DictationState::Recording { session: s, .. }
-                                    | whimpr_core::DictationState::Finalizing { session: s }
-                                    if s == session
-                                )
-                            });
-                            if live {
-                                *CAPTURE.get_or_init(|| Mutex::new(None)).lock().unwrap() =
-                                    Some((session, handle));
-                            } else {
-                                eprintln!("[whimpr] capture for discarded session {session:?} stopped");
+                let app2 = app.clone();
+                std::thread::spawn(move || match open_mic(&app2) {
+                    Ok(handle) => {
+                        let slot = CAPTURE.get_or_init(|| Mutex::new(None));
+                        *slot.lock().unwrap() = Some((session, handle));
+                        // Opening takes long enough that a quick tap can have ended
+                        // this session already. Nothing would ever collect the
+                        // handle then, so take it back out and let it close.
+                        if !session_is_live(session) {
+                            if let Some(handle) = take_capture(session, false) {
+                                let _ = handle.take();
+                                keep_mic_open(handle, KEEP_MIC_AFTER_TAP);
                             }
                         }
-                        Err(e) => eprintln!("[whimpr] mic capture failed to start: {e}"),
                     }
+                    Err(e) => eprintln!("[whimpr] mic capture failed to start: {e}"),
                 });
             }
-            // Stop the mic, transcribe the buffered audio, and advance the machine.
             Action::StopCaptureAndFinalize { session } => {
                 let app2 = app.clone();
                 std::thread::spawn(move || {
-                    // Report back into the machine. Committed shows the done tick;
-                    // Failed goes straight to idle so an error state already on the
-                    // pill stays visible. A session the user cancelled meanwhile is
-                    // ignored by the machine either way.
-                    let finish = |ok: bool| {
+                    let work = std::panic::AssertUnwindSafe(|| finalize_dictation(&app2, session));
+                    if std::panic::catch_unwind(work).is_err() {
+                        // Without this the machine would wait in Finalizing forever
+                        // and Fn would do nothing until a relaunch.
+                        eprintln!("[whimpr] dictation crashed, back to idle");
                         let at_ms = now_ms();
-                        let ev = if ok {
-                            PipelineEvent::Committed { session, at_ms }
-                        } else {
-                            PipelineEvent::Failed { session, at_ms }
-                        };
-                        handle_input(Input::Pipeline(ev));
-                    };
-                    let handle = take_capture(session, true);
-                    let Some(res) = handle.and_then(|h| h.stop()) else {
-                        eprintln!("[whimpr] no audio captured");
-                        finish(false);
-                        return;
-                    };
-                    let peak = res.samples.iter().fold(0f32, |m, &s| m.max(s.abs()));
-                    eprintln!(
-                        "[whimpr] captured {} samples @ {} Hz (~{:.2}s), peak {:.4}",
-                        res.samples.len(),
-                        res.sample_rate,
-                        res.duration_secs(),
-                        peak
-                    );
-                    // Below ~600ms is very likely an accidental brief tap (the SPEC's
-                    // own single-tap-no-op gate), so don't alarm the user over it —
-                    // only surface a loud diagnostic for holds long enough to be a
-                    // real, intentional dictation attempt.
-                    let was_real_attempt = res.duration_secs() >= 0.6;
-                    if peak < 0.005 {
-                        eprintln!(
-                            "[whimpr] ⚠ audio is silent — the mic isn't being captured. Grant \
-                             Microphone access to your terminal (System Settings → Privacy & \
-                             Security → Microphone), then fully quit + reopen it and rerun."
-                        );
-                        if was_real_attempt {
-                            crate::diag::report(
-                                &app2,
-                                whimpr_core::InjectionFailure::NoAudioCaptured,
-                            );
-                        }
-                        finish(false);
-                        return;
-                    }
-                    let asr = ASR.get().and_then(|m| m.lock().unwrap().clone());
-                    let Some(asr) = asr else {
-                        eprintln!("[whimpr] ASR not ready (model still loading or missing)");
-                        if was_real_attempt && ASR_MODEL_MISSING.load(Ordering::SeqCst) {
-                            crate::diag::report(&app2, whimpr_core::InjectionFailure::AsrUnavailable);
-                        }
-                        finish(false);
-                        return;
-                    };
-                    let pcm = whimpr_audio::resample_to_16k(&res.samples, res.sample_rate);
-                    match asr.transcribe(&pcm) {
-                        Ok(t) => {
-                            let raw = t.text;
-                            eprintln!("[whimpr] TRANSCRIPT: \"{}\"", raw);
-                            // Clean the transcript (cloud LLM if configured), then paste.
-                            let text = clean_transcript(&raw);
-                            if text != raw {
-                                eprintln!("[whimpr] CLEANED:   \"{}\"", text);
-                            }
-
-                            // The user may have hit ✕ while ASR/cleanup ran. Pasting
-                            // now would drop the text into whatever they focused since.
-                            if !session_still_finalizing(session) {
-                                eprintln!("[whimpr] session cancelled during transcription — not pasting");
-                                return;
-                            }
-                            if !text.is_empty() {
-                                if let Err(e) = crate::paste::paste_text(&text) {
-                                    eprintln!("[whimpr] paste failed: {e}");
-                                    let failure = if !crate::paste::is_trusted() {
-                                        whimpr_core::InjectionFailure::AccessibilityNotGranted
-                                    } else {
-                                        whimpr_core::InjectionFailure::ClipboardUnavailable
-                                    };
-                                    crate::diag::report(&app2, failure);
-                                    // Don't play success chime or log to history on a
-                                    // failed paste: the text never reached the cursor.
-                                    finish(false);
-                                    return;
-                                }
-                                crate::diag::clear_last_error();
-                                play_cue(Cue::Done);
-                                record_dictation(&text, res.duration_secs());
-                                crate::autolearn::watch_correction(&text);
-                            } else if was_real_attempt {
-                                crate::diag::report(&app2, whimpr_core::InjectionFailure::EmptyTranscript);
-                            }
-                            let ok = !text.is_empty();
-                            let _ = app2.emit_to(
-                                OVERLAY_LABEL,
-                                "whimpr://transcript",
-                                TranscriptPayload { text },
-                            );
-                            finish(ok);
-                        }
-                        Err(e) => {
-                            eprintln!("[whimpr] ASR error: {e}");
-                            if was_real_attempt {
-                                crate::diag::report(&app2, whimpr_core::InjectionFailure::AsrUnavailable);
-                            }
-                            finish(false);
-                        }
+                        handle_input(Input::Pipeline(PipelineEvent::Failed { session, at_ms }));
                     }
                 });
             }
             Action::DiscardCapture { session } => {
                 if let Some(handle) = take_capture(session, false) {
-                    let _ = handle.stop();
+                    let _ = handle.take();
+                    keep_mic_open(handle, KEEP_MIC_AFTER_TAP);
                 }
                 play_cue(Cue::Cancel);
             }
             // The ASR path (StopCaptureAndFinalize) now drives pipeline completion.
             Action::RunPipeline { .. } => {}
-            // The state machine emits this the moment recording starts. It was a
-            // no-op, which made the "Play a sound when recording starts" toggle
-            // purely decorative.
-            Action::PlayPing => play_cue(Cue::Start),
+            // The start sound is played by `open_mic` instead, once audio arrives.
+            Action::PlayPing => {}
             // WarnSessionCap and anything new: still no-ops.
             _ => {}
         }
@@ -1082,6 +1196,7 @@ mod imp {
         std::thread::spawn(|| loop {
             std::thread::sleep(Duration::from_millis(100));
             handle_input(Input::Tick { now_ms: now_ms() });
+            close_expired_mic();
         });
 
         // The event tap runs on a thread with its own CFRunLoop. CRITICAL: create it
@@ -1090,7 +1205,9 @@ mod imp {
         // permanently frontmost-only and is NOT upgraded when the grant later arrives.
         // Polling here also means the Fn key starts working the moment the user grants
         // Accessibility, without a relaunch.
-        std::thread::spawn(|| {
+        // If the permission is taken away or reset while we run, the tap is dead:
+        // drop it and start over, so granting it again needs no relaunch either.
+        std::thread::spawn(|| loop {
             while !crate::paste::is_trusted() {
                 std::thread::sleep(Duration::from_millis(500));
             }
@@ -1150,7 +1267,19 @@ mod imp {
                 let source = CFMachPortCreateRunLoopSource(null(), port, 0);
                 CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
                 CGEventTapEnable(port, true);
-                CFRunLoopRun();
+                while TAP_LIVE.load(Ordering::SeqCst) && crate::paste::is_trusted() {
+                    // 1 = the tap is no longer attached, so it would return at once.
+                    if CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0, false) == 1 {
+                        break;
+                    }
+                }
+                eprintln!("[whimpr] Fn tap ended (Accessibility withdrawn or reset), setting it up again");
+                TAP_LIVE.store(false, Ordering::SeqCst);
+                TAP_PORT.store(null_mut(), Ordering::SeqCst);
+                // Also removes its source from the run loop.
+                CFMachPortInvalidate(port);
+                CFRelease(source);
+                CFRelease(port);
             }
         });
     }

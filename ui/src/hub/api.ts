@@ -43,6 +43,8 @@ export interface Settings {
   push_to_talk_key: PushToTalkKey;
   launch_at_login: boolean;
   check_updates: boolean;
+  // Leave the microphone open for a minute after a dictation.
+  keep_mic_ready: boolean;
   show_in_dock: boolean;
   // Input device name; "" means the system default.
   microphone: string;
@@ -149,6 +151,8 @@ export interface Status {
   has_anthropic_key: boolean;
   // A key saved just for cloud ASR (e.g. Groq). Absent = falls back to the OpenAI key.
   has_asr_key: boolean;
+  // Whether the on-device cleanup model is installed.
+  has_cleanup_model: boolean;
 }
 
 // What the Hub falls back to before the first read lands (and in a plain
@@ -164,6 +168,7 @@ export const UNKNOWN_STATUS: Status = {
   has_openai_key: false,
   has_anthropic_key: false,
   has_asr_key: false,
+  has_cleanup_model: true, // no false warning before the first read
 };
 
 export interface StatsSummary {
@@ -211,6 +216,7 @@ export const DEFAULT_SETTINGS: Settings = {
   push_to_talk_key: "fn",
   launch_at_login: false,
   check_updates: true,
+  keep_mic_ready: false,
   show_in_dock: true,
   microphone: "",
   style_instructions: "",

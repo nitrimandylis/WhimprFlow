@@ -379,7 +379,7 @@ fn on_ptt_up() {
         // whole function used to fail silently on every one of these paths
         // (no eprintln, no UI signal, nothing) — indistinguishable from
         // "held the key, spoke, nothing happened".
-        let Some(res) = handle.and_then(|h| h.stop()) else {
+        let Some(res) = handle.map(|h| h.stop()) else {
             log("no audio captured");
             flash_bar("error", 900);
             return;

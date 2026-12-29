@@ -128,6 +128,8 @@ export const en: Record<string, string> = {
 
   "settings.row.microphone.hint": "Falls back to the system default if this device is unplugged.",
 
+  "settings.row.keepMicReady.label": "Keep the microphone ready",
+  "settings.row.keepMicReady.hint": "Leaves it open for a minute after each dictation, so the next one starts at once. Bluetooth headphones keep their call-quality sound until it closes.",
   "settings.row.sounds.label": "Sounds",
   "settings.row.sounds.hint": "A click when recording starts and when text lands.",
 
@@ -146,6 +148,7 @@ export const en: Record<string, string> = {
   "settings.row.asrServer.hint": "Leave blank for OpenAI.",
 
   "settings.group.cleanup": "Cleanup",
+  "settings.row.cleanupEngine.hint.noModel": "Not working: the cleanup model isn't installed, so text is typed as heard. See docs/MODELS.md.",
   "settings.row.cleanupEngine.selectLabel": "Cleanup engine",
   "settings.row.cleanupEngine.hint": "Removes fillers, applies self-corrections, adds punctuation.",
   "settings.row.strength.label": "Strength",
@@ -271,7 +274,7 @@ export const en: Record<string, string> = {
   "dictionary.empty.body.noMatches": "Nothing here matches “{query}”.",
   "dictionary.row.heardAs": "heard as {mishears}",
   "dictionary.tag.learned": "learned",
-  "dictionary.note": "Words here are corrected in every dictation before the text is typed.",
+  "dictionary.note": "Words you add are corrected in every dictation. Learned words are corrected only when Cleanup is on.",
 
   // ── overlay/FlowBar.tsx ────────────────────────────────────────────────
   "overlay.cancel": "Cancel (Esc)",
@@ -285,6 +288,7 @@ export const en: Record<string, string> = {
   "overlay.chip.cleanupTitle": "Cleanup",
   "overlay.openSettings": "Open settings",
   "overlay.dictate": "Dictate",
+  "overlay.status.starting": "Starting mic…",
   "overlay.status.cleaning": "Cleaning up…",
   "overlay.status.error": "Something's off",
   "overlay.status.cancelled": "Discarded",

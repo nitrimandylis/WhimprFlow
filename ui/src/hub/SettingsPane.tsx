@@ -339,6 +339,11 @@ export function SettingsPane({
             <Row label={t("common.microphone")} hint={t("settings.row.microphone.hint")}>
               <Select label={t("common.microphone")} value={settings.microphone} options={micOptions} onChange={(v) => set("microphone", v)} />
             </Row>
+            {platform === "macos" && (
+              <Row label={t("settings.row.keepMicReady.label")} hint={t("settings.row.keepMicReady.hint")}>
+                <Switch label={t("settings.row.keepMicReady.label")} checked={settings.keep_mic_ready} onChange={(v) => set("keep_mic_ready", v)} />
+              </Row>
+            )}
             <Row label={t("settings.row.sounds.label")} hint={t("settings.row.sounds.hint")}>
               <Switch label={t("settings.row.sounds.label")} checked={settings.sound_on_start} onChange={(v) => set("sound_on_start", v)} />
             </Row>
@@ -395,7 +400,14 @@ export function SettingsPane({
 
           <GroupTitle>{t("settings.group.cleanup")}</GroupTitle>
           <Group>
-            <Row label={t("common.engine")} hint={t("settings.row.cleanupEngine.hint")}>
+            <Row
+              label={t("common.engine")}
+              hint={
+                settings.cleanup_mode === "local" && !status.has_cleanup_model
+                  ? t("settings.row.cleanupEngine.hint.noModel")
+                  : t("settings.row.cleanupEngine.hint")
+              }
+            >
               <Select label={t("settings.row.cleanupEngine.selectLabel")} value={settings.cleanup_mode} options={cleanupModes(t, platform)} onChange={(v) => set("cleanup_mode", v)} />
             </Row>
             {settings.cleanup_mode !== "raw" && (

@@ -80,7 +80,34 @@ disappears.
 "play a sound when recording starts" setting did nothing. There are now three
 cues — start, inserted, cancelled.
 
+**The start sound and the waveform wait for real audio.** They used to appear on
+key press, but a microphone takes time to start: about 0.15 s built in, 1.2 to
+1.7 s on AirPods, and anything said before that is lost. The pill now says
+"Starting mic…" until audio arrives. "Keep the microphone ready" (Settings, off by
+default) leaves the mic open for a minute after a dictation, which makes the next
+one start in about 10 ms. Measure with `cargo run --release -p whimpr-audio
+--example latency`.
+
+**A dictation is no longer lost** when the speech model is still loading after
+launch (it waits), when the chosen model fails to load (it uses another installed
+one), or when the pipeline crashes (Fn works again without a relaunch).
+
+**Fn recovers when Accessibility is removed and granted again.** The key listener
+is rebuilt, no relaunch needed.
+
+**Paste releases Command.** Only the V key events were posted, which could leave
+macOS thinking Command was still held. Ported from upstream 976a517.
+
+**The dictionary works without cleanup.** Mishears you typed in are replaced as
+whole words. Learned words still need cleanup, since they can be real words.
+
+**Noise tags are never pasted**, such as `*pop*` or `[BLANK_AUDIO]`.
+
 ## Cleanup
+
+**Settings says so when on-device cleanup has no model.** It used to type the raw
+text without a word.
+
 
 **Style.** Free-text preferences appended to the cleanup prompts.
 This is *not* an automatically learned voice profile; it asks rather than infers.

@@ -1129,6 +1129,8 @@ struct StatusReport {
     /// A key saved specifically for cloud ASR (a Groq key, say). When absent,
     /// cloud ASR falls back to the OpenAI key.
     has_asr_key: bool,
+    /// Whether on-device cleanup can run. Its model is a manual download.
+    has_cleanup_model: bool,
 }
 
 #[tauri::command]
@@ -1150,6 +1152,7 @@ fn get_status() -> StatusReport {
             .ok()
             .and_then(|e| e.get_password().ok())
             .is_some_and(|k| !k.trim().is_empty()),
+        has_cleanup_model: local_llm::model_path().exists(),
     }
 }
 

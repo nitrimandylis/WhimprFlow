@@ -230,6 +230,11 @@ pub struct Settings {
     /// Look for a new release on GitHub each time the app starts.
     #[serde(default = "default_true")]
     pub check_updates: bool,
+    /// Leave the microphone open for a minute after a dictation, so the next one
+    /// starts at once. Off by default: macOS shows its orange microphone dot for
+    /// that minute, and Bluetooth headphones stay in low-quality call mode.
+    #[serde(default)]
+    pub keep_mic_ready: bool,
 }
 
 /// The out-of-the-box hands-free hotkey. Chosen to match what the cofounder
@@ -286,6 +291,7 @@ impl Default for Settings {
             whisper_model: String::new(),
             ui_language: default_ui_language(),
             check_updates: true,
+            keep_mic_ready: false,
         }
     }
 }

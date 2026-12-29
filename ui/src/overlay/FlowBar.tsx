@@ -377,7 +377,11 @@ export function FlowBar() {
     let un2: (() => void) | undefined;
     let un3: (() => void) | undefined;
     let un4: (() => void) | undefined;
-    tauriListen<StateEvent>("whimpr://flowbar/state", (p) => setState(p.state)).then((u) => (un1 = u));
+    tauriListen<StateEvent>("whimpr://flowbar/state", (p) => {
+      // Forget the last dictation's levels, so `micLive` starts false.
+      if (p.state === "recording" || p.state === "locked") setBars([]);
+      setState(p.state);
+    }).then((u) => (un1 = u));
     tauriListen<WaveformEvent>("whimpr://audio/waveform", (p) => setBars(p.bars)).then((u) => (un2 = u));
     tauriListen<ErrorEvent>("whimpr://error", (p) => setErrorText(p)).then((u) => (un3 = u));
     tauriListen<boolean>("whimpr://hover", (over) => setHover(over)).then((u) => (un4 = u));
@@ -390,6 +394,8 @@ export function FlowBar() {
   }, []);
 
   const recording = state === "recording" || state === "locked";
+  // The mic sends only zeros until it is really on (over a second on AirPods).
+  const micLive = bars.some((b) => b > 0);
   const isIdle = state === "idle";
   const processing = state === "transcribing";
   const isError = state === "error";
@@ -484,8 +490,8 @@ export function FlowBar() {
           >
             <div style={{ display: "flex", alignItems: "center", gap: 10, justifyContent: "space-between" }}>
               <CancelButton />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <DottedWaveform bars={bars} />
+              <div style={{ flex: 1, minWidth: 0, textAlign: "center", color: palette.pillTextMuted }}>
+                {micLive ? <DottedWaveform bars={bars} /> : t("overlay.status.starting")}
               </div>
               <StopButton />
             </div>

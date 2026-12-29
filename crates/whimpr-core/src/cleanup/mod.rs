@@ -15,6 +15,35 @@ pub use levels::CleanupLevel;
 
 use serde::{Deserialize, Serialize};
 
+/// Remove the sound tags speech models write for noise: "*pop*", "[BLANK_AUDIO]",
+/// and "(music)" when that is all there is. Brackets inside a sentence stay,
+/// because someone may have dictated them.
+pub fn strip_sound_tags(text: &str) -> String {
+    let text = text.trim();
+    let only_a_tag = text.starts_with('(') && text.find(')') == Some(text.len().wrapping_sub(1));
+    if only_a_tag {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(['*', '[']) {
+        let close = if rest[start..].starts_with('*') { '*' } else { ']' };
+        let inside = &rest[start + 1..];
+        let Some(len) = inside.find(close) else { break };
+        let tag = &inside[..len];
+        // Not a sound tag if it is empty, padded ("2 * 3 * 4") or spans lines.
+        if tag.is_empty() || tag.trim() != tag || tag.contains('\n') {
+            out.push_str(&rest[..start + 1]);
+            rest = inside;
+            continue;
+        }
+        out.push_str(rest[..start].trim_end());
+        rest = &inside[len + 1..];
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
 /// Which provider produced (or will produce) a cleanup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -542,5 +571,20 @@ mod tests {
         };
         let msg = assemble_user_message("hello", &ctx);
         assert!(!msg.contains("WINDOW_CONTEXT"), "short/placeholder context is ignored");
+    }
+}
+
+#[cfg(test)]
+mod sound_tag_tests {
+    use super::strip_sound_tags;
+
+    #[test]
+    fn removes_noise_and_keeps_speech() {
+        assert_eq!(strip_sound_tags("*pop*"), "");
+        assert_eq!(strip_sound_tags(" [BLANK_AUDIO] "), "");
+        assert_eq!(strip_sound_tags("(upbeat music)"), "");
+        assert_eq!(strip_sound_tags("Hello *cough* there."), "Hello there.");
+        assert_eq!(strip_sound_tags("Use it (the app) daily."), "Use it (the app) daily.");
+        assert_eq!(strip_sound_tags("2 * 3 * 4, Ελληνικά"), "2 * 3 * 4, Ελληνικά");
     }
 }

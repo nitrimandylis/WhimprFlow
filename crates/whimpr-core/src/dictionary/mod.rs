@@ -63,6 +63,10 @@ impl DictionaryStore {
             .iter_mut()
             .find(|e| e.correct.eq_ignore_ascii_case(&correct))
         {
+            // Typing in a word that was auto-learned makes it the user's own.
+            if source == DictSource::Manual {
+                existing.source = DictSource::Manual;
+            }
             for m in mishears {
                 if !existing.mishears.iter().any(|x| x.eq_ignore_ascii_case(&m)) {
                     existing.mishears.push(m);
@@ -75,6 +79,54 @@ impl DictionaryStore {
                 source,
             });
         }
+    }
+
+    /// Replace known mishears in `text` with the right spelling, for when no
+    /// cleanup model runs to do it from context.
+    ///
+    /// Whole words only, ignoring case. Only entries the user typed in: an
+    /// auto-learned one can be a real word ("backpack"), and swapping that every
+    /// time because of one correction would do harm.
+    pub fn replace_mishears(&self, text: &str) -> String {
+        // (mishear, correct), longest first so "charge bee" wins over "charge".
+        let mut swaps: Vec<(Vec<char>, &str)> = Vec::new();
+        for entry in &self.entries {
+            if entry.source != DictSource::Manual {
+                continue;
+            }
+            for mishear in &entry.mishears {
+                let mishear = mishear.trim();
+                if !mishear.is_empty() {
+                    swaps.push((mishear.chars().collect(), &entry.correct));
+                }
+            }
+        }
+        swaps.sort_by_key(|(mishear, _)| std::cmp::Reverse(mishear.len()));
+
+        let chars: Vec<char> = text.chars().collect();
+        let mut out = String::with_capacity(text.len());
+        let mut i = 0;
+        while i < chars.len() {
+            let at_word_start = i == 0 || !is_word_char(chars[i - 1]);
+            let hit = swaps.iter().find(|(mishear, _)| {
+                let end = i + mishear.len();
+                at_word_start
+                    && end <= chars.len()
+                    && (end == chars.len() || !is_word_char(chars[end]))
+                    && same_ignoring_case(&chars[i..end], mishear)
+            });
+            match hit {
+                Some((mishear, correct)) => {
+                    out.push_str(correct);
+                    i += mishear.len();
+                }
+                None => {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+            }
+        }
+        out
     }
 
     /// Remove an entry by its spelling (case-insensitive). Returns true if removed.
@@ -121,6 +173,15 @@ impl DictionaryStore {
     }
 }
 
+/// Hyphens and underscores count, so "cloud-based" is not the word "cloud".
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '-' || c == '_'
+}
+
+fn same_ignoring_case(a: &[char], b: &[char]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_lowercase().eq(y.to_lowercase()))
+}
+
 /// Two tokens are "close" if identical or within a normalized edit distance of 0.34.
 fn close(a: &str, b: &str) -> bool {
     if a == b {
@@ -163,6 +224,17 @@ mod tests {
     fn prefilter_ignores_unrelated_utterance() {
         let v = store().prefilter("the weather is nice today", 15);
         assert!(v.is_empty());
+    }
+
+    #[test]
+    fn replaces_only_whole_mishears_the_user_typed() {
+        let mut s = store();
+        s.add("Claude", vec!["cloud".into(), "Clawd".into()], DictSource::Manual);
+        s.add("Bacpack", vec!["Backpack".into()], DictSource::Auto);
+        assert_eq!(s.replace_mishears("Ask Cloud, or clawd's docs."), "Ask Claude, or Claude's docs.");
+        assert_eq!(s.replace_mishears("cloudy, cloud-based"), "cloudy, cloud-based");
+        assert_eq!(s.replace_mishears("renew charge bee"), "renew ChargeBee");
+        assert_eq!(s.replace_mishears("my backpack, Ελληνικά"), "my backpack, Ελληνικά");
     }
 
     #[test]

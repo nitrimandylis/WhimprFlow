@@ -11,6 +11,8 @@ Fork of Blueturboguy07/WhimprFlow, aimed at daily use rather than a demo.
 - The Hub tells macOS it is a dialog, so tiling window managers leave it floating.
 - Hub pages: History, Insights, Dictionary, Style, Settings, Help. Onboarding gate for permissions and the speech model.
 - Pill hover shows quick controls: microphone, language, cleanup engine, and a gear that opens Settings. Clicking the idle pill starts hands-free dictation.
+- The pill says "Starting mic…" until real audio arrives. An option keeps the mic open for a minute after a dictation.
+- Dictionary words you add are corrected even with cleanup off.
 - Updates itself from GitHub releases: checks on launch, asks before restarting. Steps to release are at the top of `.github/workflows/release.yml`.
 
 ## Decisions
